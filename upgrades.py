@@ -3,6 +3,7 @@
 【負責】B（遊戲流程）
 升級效果就是修改 PlayerStats。9 種升級的名稱與說明已填好。
 """
+import random
 from dataclasses import dataclass
 from cards import PlayerStats
 
@@ -29,9 +30,30 @@ ALL_UPGRADES = [
 
 def offer_upgrades(owned_keys: list, n: int = 3) -> list:
     """從「尚未取得」的升級中隨機挑 n 種不同的，回傳 list[Upgrade]。"""
-    raise NotImplementedError("B：請實作")
+    available = [u for u in ALL_UPGRADES if u.key not in owned_keys]
+    return random.sample(available, min(n, len(available)))
 
 
 def apply_upgrade(stats: PlayerStats, key: str) -> None:
     """把升級效果套用到 stats，並把 key 記進 stats.upgrades。"""
-    raise NotImplementedError("B：請實作")
+    if key == "gear_up":
+        stats.base_scores["gear"] += 10
+    elif key == "wire_up":
+        stats.base_scores["wire"] += 10
+    elif key == "battery_up":
+        stats.base_scores["battery"] += 15
+    elif key == "chip_up":
+        stats.base_scores["chip"] += 20
+    elif key == "extra_swap":
+        stats.swap_limit += 1
+    elif key == "extra_play":
+        stats.play_limit += 1
+    elif key == "precision":
+        stats.combo_rate = 1.5
+    elif key == "technician":
+        stats.multiplier += 0.2
+    elif key == "backpack":
+        stats.hand_size += 1
+    else:
+        raise ValueError(f"未知的升級：{key}")
+    stats.upgrades.append(key)
