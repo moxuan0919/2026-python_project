@@ -3,24 +3,28 @@
 【負責】B（遊戲流程）
 C 只呼叫 Game 的公開方法與屬性，不要直接碰 Deck / combos。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
+from random import choice, shuffle
+from routes import CORES, TARGETS, new_order, apply
+from cards import CARD_POINTS, get_card_name
 from enum import Enum
 
-from cards import Card, PlayerStats
-from deck import Deck
+from cards import PlayerStats
+from deck import Deck, validate_indices
+from combos import score_play
+from upgrades import ALL_UPGRADES, offer_upgrades, apply_upgrade
 
 # (訂單名稱, 目標分數)
-LEVELS = [
-    ("修復發電機", 300),
-    ("修復廢土機器人", 600),
-    ("修復能源核心", 1000),
-]
+LEVELS = list(zip([
+    "修復發電機", "修復廢土機器人", "沙漠風暴", "修復機械工廠",
+    "修復地下避難所", "電磁干擾", "重啟能源基地", "修復太空船", "末日核心"
+], TARGETS))
 
 
 class Phase(Enum):
     PLAYING = "playing"            # 關卡進行中，等玩家出牌／換牌
     CHOOSE_UPGRADE = "upgrade"     # 剛過關，等玩家選升級
-    WON = "won"                    # 三關全過
+    WON = "won"                    # 九關全過
     LOST = "lost"                  # 出牌次數用完且未達標
 
 
@@ -28,7 +32,7 @@ class Phase(Enum):
 class PlayResult:
     """play() 的回傳值，給 UI 顯示用。"""
     cards: list                    # 這次出的牌
-    combo_name: str                # 組合名稱（"無" 代表沒組合）
+    combo_name: str                # 組合名稱（"無組合" 代表沒組合）
     score: int                     # 這次得分
     level_score: int               # 本關累積分數
     cleared: bool                  # 是否過關
@@ -37,10 +41,12 @@ class PlayResult:
 
 class Game:
     def __init__(self):
+        self.equipment = []
+        self.core = 2
+        self.recipe = CORES[self.core][2].copy()
         self.stats = PlayerStats()
-        self.deck = Deck()
         self.hand: list = []
-        self.level_index = 0            # 0~2
+        self.level_index = 0            # 0~8
         self.level_score = 0
         self.plays_left = 0
         self.swaps_left = 0
@@ -56,32 +62,121 @@ class Game:
 
     @property
     def level_target(self) -> int:
-        return LEVELS[self.level_index][1]
+        return LEVELS[self.level_index][1] * (5 if self.rush else 4) // 4
 
     # ── 給 UI 呼叫的操作 ─────────────────────────
     def start_level(self) -> None:
-        """開始當前關卡：分數歸零、恢復次數（讀 stats）、重新洗牌、抽滿手牌。"""
-        raise NotImplementedError("B：請實作")
+        """每關重新發牌，保留整局總分與升級。"""
+        self.last_first = None
+        new_order(self)
+        self.deck = Deck()
+        self.deck.draw_pile = [k for k,n in self.recipe.items() for _ in range(n)]
+        shuffle(self.deck.draw_pile)
+        self.last_combo = None
+        self.hand_limit = self.stats.hand_limit - (2 if self.level_index == 2 else 0)
+        self.jammed = choice(list(CARD_POINTS)) if self.level_index == 5 else None
+        self.hand = self.deck.draw(self.hand_limit)
+        self.level_score = 0
+        self.plays_left = self.stats.plays_per_level
+        self.swaps_left = self.stats.swaps_per_level
+        self.upgrade_options = []
+        self.phase = Phase.PLAYING
+
+    def _check_selection(self, indices):
+        if self.phase != Phase.PLAYING:
+            raise ValueError("目前無法出牌或換牌")
+        validate_indices(self.hand, indices)
+
+    def _replace_cards(self, indices):
+        self.deck.discard(self.hand, indices)
+        self.deck.refill(self.hand, self.hand_limit)
+
+    @property
+    def rule(self):
+        if self.level_index == 2:
+            return "沙暴：手牌上限減少 2 張"
+        if self.jammed:
+            return f"{get_card_name(self.jammed)}牌面歸零，仍可組合"
+        if self.level_index == 8:
+            return "禁止連出相同組合" if not self.last_combo else f"本手禁用：{self.last_combo}"
+        return ""
+
+    @property
+    def bonuses(self):
+        values = self.stats.card_bonuses.copy()
+        if self.jammed:
+            values[self.jammed] = -CARD_POINTS[self.jammed]
+        return values
+
+    def preview(self, cards):
+        """裝備分數在原本的倍率計算後加入，預覽不消耗次數。"""
+        result = score_play(cards, replace(self.stats, card_bonuses=self.bonuses))
+        result["blocked"] = self.level_index == 8 and result["combo_name"] == self.last_combo
+        bonus = sum(item.bonus(cards, self) for item in self.equipment)
+        result["relic_bonus"] = bonus
+        result["total_score"] += bonus
+        return apply(self,cards,result)
 
     def play(self, indices: list) -> PlayResult:
-        """出牌。indices 是手牌的位置（1~4 張，不可重複、不可越界，否則 raise ValueError）。
-        流程：算分 → 累加 → 扣出牌次數 → 棄牌補牌 → 判定過關／失敗／下一步。"""
-        raise NotImplementedError("B：請實作")
+        self._check_selection(indices)
+        cards = [self.hand[i] for i in indices]
+        result = self.preview(cards)
+        if result["blocked"]:
+            raise ValueError("不能連續使用相同組合，請重新選牌")
+        self.charge=0
+        self.chain=result['chain']
+        self.claimed |= result['hit']
+        self.used.append(result['combo_name'])
+        self.last_combo = result["combo_name"] if result["combo_name"] != "無組合" else None
+        self.last_first = cards[0]
+        score = result["total_score"]
+        self.level_score += score
+        self.total_score += score
+        self.plays_left -= 1
+        self._replace_cards(indices)
+
+        # 最後一次出牌仍可過關，先檢查分數。
+        cleared = self.level_score >= self.level_target
+        if cleared:
+            if self.level_index == len(LEVELS) - 1:
+                self.phase = Phase.WON
+            else:
+                self.upgrade_options = offer_upgrades(self.stats.upgrades)
+                self.phase = Phase.CHOOSE_UPGRADE
+        elif self.plays_left == 0:
+            self.phase = Phase.LOST
+
+        return PlayResult(cards, result["combo_name"], score,
+                          self.level_score, cleared, self.phase)
 
     def swap(self, indices: list) -> None:
-        """換牌（1~4 張）。不得分、不扣出牌次數，扣一次換牌機會。
-        沒有換牌機會時 raise ValueError。"""
-        raise NotImplementedError("B：請實作")
+        self._check_selection(indices)
+        if self.swaps_left <= 0:
+            raise ValueError("本關換牌次數已用完")
+        self._replace_cards(indices)
+        self.swaps_left -= 1
+        self.charge += 1
 
     def choose_upgrade(self, key: str) -> None:
-        """選擇升級（key 必須在 upgrade_options 內），然後進入下一關。"""
-        raise NotImplementedError("B：請實作")
+        if self.phase != Phase.CHOOSE_UPGRADE:
+            raise ValueError("目前無法選擇升級")
+        if key not in [option.key for option in self.upgrade_options]:
+            raise ValueError("請選擇本次提供的升級")
+        apply_upgrade(self.stats, key)
+        self.level_index += 1
+        self.start_level()
 
     def restart(self) -> None:
-        """重新開始整局。"""
-        raise NotImplementedError("B：請實作")
+        self.__init__()
 
     def summary(self) -> dict:
-        """結算資料：{"result": "勝利"/"失敗", "levels_cleared": int,
-        "total_score": int, "upgrades": [升級名稱, ...]}"""
-        raise NotImplementedError("B：請實作")
+        if self.phase not in (Phase.WON, Phase.LOST):
+            raise ValueError("遊戲尚未結束")
+        won = self.phase == Phase.WON
+        names = {u.key: u.name for u in ALL_UPGRADES}
+        return {
+            "result": "勝利" if won else "失敗",
+            "levels_cleared": len(LEVELS) if won else self.level_index,
+            "total_score": self.total_score,
+            "upgrades": [names[key] for key in self.stats.upgrades],
+        }

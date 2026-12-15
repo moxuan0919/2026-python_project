@@ -1,3 +1,5 @@
+from dataclasses import dataclass, field
+
 CARD_NAMES = {
     "gear": "齒輪",
     "wire": "電線",
@@ -46,3 +48,14 @@ def get_card_info(card, bonuses=None):
         "points": get_card_points(card, bonuses),
         "count": get_card_count(card)
     }
+
+@dataclass
+class PlayerStats:
+    """玩家整局保留的能力。每關剩餘次數由 Game 另外管理。"""
+    hand_limit: int = 8
+    plays_per_level: int = 4
+    swaps_per_level: int = 3
+    card_bonuses: dict = field(default_factory=dict)
+    combo_rate: float = 1.0
+    multiplier: float = 1.0
+    upgrades: list = field(default_factory=list)
