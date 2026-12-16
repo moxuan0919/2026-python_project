@@ -5,8 +5,8 @@ import pygame as pg
 
 class Audio:
     def __init__(self):
-        self.music = 3
-        self.fx = 5
+        self.music = 6
+        self.fx = 9
         self.mute = False
         self.ready = False
         self.queue = []
@@ -33,7 +33,15 @@ class Audio:
 
     def play(self, name):
         if self.ready and not self.mute and self.fx:
+            if name in ("clear","win","coin","play","swap"):
+                pg.mixer.music.set_volume(self.music/32)
+                self.duck_until = pg.time.get_ticks()+480
             self.clips[name].play()
+
+    def recover(self):
+        if getattr(self, "duck_until", 0) and pg.time.get_ticks() >= self.duck_until:
+            self.duck_until = 0
+            self.volume()
 
     def key(self, key):
         if key == pg.K_m:

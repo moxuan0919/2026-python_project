@@ -7,8 +7,8 @@ from game import Game, Phase, PlayerStats, ALL_UPGRADES
 from relics import RELICS
 from shop import Shop
 
-SAVE = Path.home()/".wasteland_workshop"/"profile_c10.json"
-FIELDS = "hand level_index level_score total_score plays_left swaps_left last_first last_combo hand_limit jammed core recipe job claimed chain charge rush forged used".split()
+SAVE = Path.home()/".wasteland_workshop"/"profile_c11.json"
+FIELDS = "hand level_index level_score total_score plays_left swaps_left last_first last_combo hand_limit jammed core recipe job claimed chain charge rush forged used skill boost event perk".split()
 MEDALS = [
     ("開張大吉","完成第一關"),
     ("重裝技師","同時裝備五件工具"),
@@ -80,12 +80,15 @@ class Journal:
             d['history']=([row]+d['history'])[:5]
         else:
             d['run']=snapshot(g,ui.shop,ui.selected)
+        self.write()
+
+    def write(self):
         if getattr(self,'locked',False):
             return
         try:
             SAVE.parent.mkdir(parents=True,exist_ok=True)
             tmp=SAVE.with_suffix('.tmp')
-            tmp.write_text(json.dumps(d,ensure_ascii=False),encoding='utf8')
+            tmp.write_text(json.dumps(self.data,ensure_ascii=False),encoding='utf8')
             tmp.replace(SAVE)
             self.warning=''
         except OSError:

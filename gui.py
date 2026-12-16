@@ -16,12 +16,19 @@ GOLD, MINT = "#ffb553", "#72e1b9"
 COLORS = dict(gear=GOLD, wire="#78cbfb", battery=MINT, chip="#c6a3ff")
 
 
+EVENTS = {
+    "廢棄發電站": [("先鋒","第一手 +220 分"),("尾盤","最後一次出牌機會 +340 分")],
+    "流浪商隊": [("補給","每剩一次換牌多加 35 分"),("拆解","少兩次換牌，每手多加 110 分")],
+    "地下工坊": [("精工","每手出 1～2 張 +95 分"),("重工","每手出滿四張 +65 分")],
+}
+
+
 class Workshop:
     def __init__(self):
         pg.init()
         self.audio = Audio()
         self.screen = pg.display.set_mode((1000, 640))
-        pg.display.set_caption("廢土零件行  /  WORKSHOP C10")
+        pg.display.set_caption("廢土零件行  /  WORKSHOP C11")
         self.fonts = {}
         self.path = pg.font.match_font("pingfangtc,pingfanghk,heititc,microsoftjhenghei,notosanscjktc,wenquanyizenhei")
         if not self.path:
@@ -32,6 +39,12 @@ class Workshop:
                     self.path = str(p)
                     break
         self.book = Journal()
+        self.panel=None
+        self.demo=False
+        self.fast=False
+        a=self.audio
+        a.music,a.fx,a.mute,self.fast=self.book.data.get("settings",[6,9,False,False])
+        a.volume()
         self.page = "home"
         self.guide = False
         self.reset()
@@ -83,6 +96,92 @@ class Workshop:
         self.label("（牌面合計 ＋ 組合加分 × 組合倍率）× 得分倍率，加裝備分後乘路線倍率，再加委託。",500,539,17,TEXT,True)
         self.button((350,570,300,48),"返回  H / Esc",("guide",None),MINT)
 
+    def save_settings(self):
+        a=self.audio
+        self.book.data["settings"]=[a.music,a.fx,a.mute,self.fast]
+        self.book.write()
+
+    def overlay(self):
+        a=self.audio
+        if self.panel=="settings":
+            self.label("遊戲設定",80,130,32,GOLD)
+            for i,(title,v) in enumerate([("背景音樂",a.music),("操作音效",a.fx)]):
+                y=202+80*i
+                self.label(title,84,y,22)
+                self.button((270,y-23,56,46),"−",("volume",(i,-1)),MUTED)
+                for k in range(10):
+                    self.screen.fill(MINT if k<v else PANEL,(350+34*k,y-11,28,22))
+                self.button((707,y-23,56,46),"+",("volume",(i,1)),MINT)
+                self.label(f"{v*10}%",808,y,21,TEXT)
+            self.button((80,337,250,54),"解除靜音" if a.mute else "全部靜音",("mute",None))
+            self.button((370,337,250,54),"試聽過關音效",("listen",None),MINT)
+            self.button((660,337,250,54),"動畫：快速" if self.fast else "動畫：一般",("speed",None),MUTED)
+            self.label("設定自動保留。左右調音樂，上下調音效，M 靜音。" if a.ready else "無聲模式，請確認 audio_c7 資料夾和音訊裝置。",500,440,18,TEXT,True)
+            self.label("正式進度與試玩分開。Esc 只會返回，關閉視窗才離開。",500,491,18,MUTED,True)
+        elif self.panel=="help":
+            self.label("第一次開店",74,130,30,GOLD)
+            rows=[
+                ("01  選路線","選好路線再點工具。第一次推薦量產線，保留同種牌。"),
+                ("02  接訂單","預設每關有 4 次出牌、3 次換牌。在次數用完前達標，連過 9 關獲勝。"),
+                ("03  湊組合","點 1～4 張牌看預估分數，再點取消。四種各一張可額外加 200 分。"),
+                ("04  做取捨","換牌會補滿手牌。每關可用一次應急工具，三選一，用完下關恢復。"),
+                ("05  拿獎金","委託選做，達成加 120 分。過關後，剩餘出牌和換牌次數可換金幣。"),
+                ("06  逛商店","先升級，再買裝備或改牌。金幣能留到下關，也可以直接出發。"),
+                ("07  挑戰首領","第 3、6、9 關會遇到特殊事件，先挑一項支援，再看畫面上方的限制。")]
+            for i,(title,body) in enumerate(rows):
+                self.label(title,74,189+i*50,19,MINT)
+                self.label(body,236,189+i*50,17)
+            self.label("按 H 查組合，空白鍵略過動畫。正式局選好工具後自動存檔。",500,522,17,MUTED,True)
+        elif self.panel=="shophelp":
+            self.label("金幣要花在哪裡？",75,144,30,GOLD)
+            for i,(title,body) in enumerate([
+                ("買工具","看上方三件商品，點價格就會裝備。最多五件，效果能疊加。"),
+                ("換商品","刷新花 2 枚。下方是已裝備的工具，連點同一件兩次可半價出售。"),
+                ("改裝台","想多抽齒輪？先點要減少的電線，再按「改成齒輪」。"),
+                ("改牌成本","花 3 枚把三張電線換成齒輪，本局後續都生效。每站一次，原種類至少留兩張。"),
+                ("接加急","下關目標提高約 25%，成功多拿 6 枚。離開前可取消，最終關不開放。"),
+                ("保留金幣","不買也可以。點右下角進下一關，剩下的錢下次再用。")]):
+                self.label(title,75,210+54*i,20,MINT)
+                self.label(body,201,210+54*i,17)
+        elif self.panel=="tools":
+            self.label("應急工具  /  每關只能選一次",500,148,28,GOLD,True)
+            for i,(key,title,info) in enumerate([
+                ("copy","仿製","先選兩張不同的牌，把最後一張改成第一張的種類，限本關。"),
+                ("draw","留牌重抽","保留選中的牌，其他全部重抽。沒選就全換，不扣換牌次數。"),
+                ("boost","強制增壓","下一次出牌額外加 180 分。換牌不會消耗這次加分。")]):
+                y=233+96*i
+                self.button((65,y-25,178,50),title,("use",key),MINT)
+                self.label(info,270,y,18,TEXT)
+            self.label(self.tip,500,508,18,GOLD,True)
+        elif self.panel=="leave":
+            self.label("離開試玩？本局不會存檔。",500,230,29,TEXT,True)
+            self.button((320,320,360,58),"結束試玩，回主選單",("home",None))
+        self.button((358,553,284,55),"返回   Esc",("close",None),MUTED)
+
+    def event_screen(self):
+        self.label(f"第 {self.g.level_index+1} 關前  /  {self.g.event}",500,180,31,GOLD,True)
+        self.label("只能挑一項支援，效果限本關。",500,246,21,TEXT,True)
+        for i,(key,desc) in enumerate(EVENTS[self.g.event]):
+            self.button((170,308+i*92,660,66),key+"   ·   "+desc,("perk",key),MINT if i==0 else GOLD)
+        self.label("首領限制  /  "+self.g.rule,500,540,20,MUTED,True)
+
+    def escape(self):
+        self.targets=[]
+        if self.panel:
+            self.panel=None
+        elif self.guide:
+            self.guide=False
+        elif self.page=="home":
+            return
+        elif self.page=="game" and self.bench:
+            self.bench=False
+            self.source=None
+            self.message=""
+        elif self.page=="game" and self.demo and self.started and self.g.phase not in (Phase.WON,Phase.LOST):
+            self.panel="leave"
+        else:
+            self.act(("home",None))
+
     def menu(self):
         d = self.book.data
         run = d['run']
@@ -100,7 +199,7 @@ class Workshop:
                 self.label("達成" if i in d['medals'] else "未達成",875,211+i*48,16,MINT if i in d['medals'] else MUTED)
             self.button((330,533,340,55),"回主選單",("home",None))
         elif self.page == 'confirm':
-            self.label("開始新局會取代目前的續玩進度",500,220,30,TEXT,True)
+            self.label("選好開局工具後，將取代目前的續玩進度",500,220,30,TEXT,True)
             self.label("已解鎖成就與歷史紀錄會保留",500,277,20,MUTED,True)
             self.button((170,365,300,60),"取消",("home",None),MINT)
             self.button((530,365,300,60),"開始新局",("fresh",None))
@@ -110,12 +209,62 @@ class Workshop:
             if run:
                 stage = '商店' if run['market']['is_open'] else '選擇升級' if run['phase']=='upgrade' else '維修中'
                 self.button((275,287,450,61),f"繼續遊戲   ·   第 {run['state']['level_index']+1} 關   {stage}",("resume",None),MINT)
+            else:
+                self.button((275,287,450,61),"第一次玩？先看遊戲說明",("help",None),MINT)
             self.button((275,366,450,61),"開始新局",("new",None))
             self.button((275,445,450,61),"遊玩紀錄與成就",("records",None),MUTED)
-            self.label("開局選好工具後自動存檔    /    Esc 回主選單",500,561,18,MUTED,True)
+            self.button((275,522,450,55),"免存檔試玩",("demo",None),MINT)
+            self.label("第一次玩？點左上方「玩法」。正式局選好工具後自動存檔。",500,602,16,MUTED,True)
 
     def act(self, action):
         kind,_ = action
+        if kind in ("settings","help","shophelp","tools"):
+            self.panel=kind
+            self.tip=""
+            return
+        if kind=="close":
+            self.panel=None
+            return
+        if kind in ("volume","mute","speed","listen"):
+            if kind=="volume":
+                i,delta=action[1]
+                self.audio.key(((pg.K_LEFT,pg.K_RIGHT),(pg.K_DOWN,pg.K_UP))[i][int(delta>0)])
+            elif kind=="mute":
+                self.audio.key(pg.K_m)
+            elif kind=="speed":
+                self.fast=not self.fast
+            else:
+                self.audio.play("clear")
+            self.save_settings()
+            return
+        if kind=="use":
+            try:
+                self.g.activate(action[1],self.selected)
+            except ValueError as error:
+                self.tip=str(error)
+                return
+            if action[1]=="draw":
+                self.selected.clear()
+                self.lift=[0.0]*12
+            self.panel=None
+            self.message={"draw":"已免費重抽","boost":"下一手 +180 分","copy":"已仿製第一張零件"}[action[1]]
+            self.audio.play("coin")
+            if not self.demo:
+                self.book.update(self)
+            return
+        if kind=="perk":
+            key=action[1]
+            if key not in dict(EVENTS.get(self.g.event,())):
+                return
+            self.g.perk=key
+            if key=="拆解":
+                self.g.swaps_left=max(0,self.g.swaps_left-2)
+            self.g.event=""
+            self.message=key+" 支援已啟動"
+            if not self.demo:
+                self.book.update(self)
+            return
+
         if kind == "guide":
             if not self.burst:
                 self.guide = not self.guide
@@ -124,13 +273,16 @@ class Workshop:
         if kind in ('home','records'):
             self.audio.queue.clear()
             self.burst = None
+            self.panel=None
+            self.demo=False
             self.page = kind
             self.targets = []
             return
         if kind == 'new' and self.book.data['run']:
             self.page = 'confirm'
             return
-        if kind in ('new','fresh','resume'):
+        if kind in ('new','fresh','resume','demo'):
+            self.demo=kind=='demo'
             self.reset()
             self.page = 'game'
             if kind == 'resume':
@@ -138,7 +290,7 @@ class Workshop:
                 self.started = True
             return
         self.action(action)
-        if self.started:
+        if self.started and not self.demo:
             self.book.update(self)
 
     def action(self, action):
@@ -233,12 +385,15 @@ class Workshop:
         self.label(f"持有 {self.shop.coins} 金幣",735,127,21,MINT)
         self.label(f"{CORES[g.core][0]}   /   {CORES[g.core][1]}",45,175,20)
         self.label(f"下一關委託：{JOBS[g.job][0]}   ·   首次 +120 分",45,216,18,MUTED)
-        self.label("花 3 金幣，把三張零件改成另一種，本局持續生效。每站限一次。",45,265,19)
+        self.label("花 3 金幣改 3 張牌，每站限一次，原種類至少保留 2 張。改完本局都有效。",45,265,18)
         for i,k in enumerate(g.recipe):
-            self.button((45+230*i,300,216,54),f"{get_card_name(k)}  × {g.recipe[k]}",("source",k),GOLD if self.source==k else MUTED)
+            if g.forged or g.recipe[k]<5:
+                self.label(f"{get_card_name(k)} × {g.recipe[k]}",153+230*i,327,19,MUTED,True)
+            else:
+                self.button((45+230*i,300,216,54),f"{get_card_name(k)}  × {g.recipe[k]}",("source",k),GOLD if self.source==k else MUTED)
             if self.source and k!=self.source:
                 self.button((45+230*i,374,216,50),"改成"+get_card_name(k),("forge",k),MINT)
-        self.label(self.message or ("本站已完成改裝" if g.forged else "先選擇要減少的零件"),500,460,19,GOLD,True)
+        self.label(self.message or ("本站已完成改裝" if g.forged else "先點要減少的零件，再選要增加的種類"),500,460,19,GOLD,True)
         if g.level_index < 8:
             self.button((45,495,490,56),("取消加急" if g.rush else "接加急單")+"   目標 +25% / 過關 +6 枚",("rush",None))
         else:
@@ -248,9 +403,11 @@ class Workshop:
 
     def draw_shop(self):
         if self.bench:
+            self.button((492,102,200,45),"改裝教學",("shophelp",None),MINT)
             self.machine()
             return
         shop = self.shop
+        self.button((495,98,198,43),"商店怎麼用？",("shophelp",None),MINT)
         self.label(f"零件商店   /   過關收入 +{shop.reward}",45,120,24)
         self.label(f"持有 {shop.coins} 金幣",750,120,24,GOLD)
         self.label("收入含剩餘次數、委託與加急獎金",45,160,17,MUTED)
@@ -275,12 +432,13 @@ class Workshop:
                         GOLD if self.pending_sale == item else MINT)
             if r.collidepoint(self.mouse):
                 self.label(item.description,500,496,16,TEXT,True)
-        self.label(self.message,500,523,17,GOLD,True)
+        self.label(self.message or "買裝備強化得分，改裝台調整抽牌比例。也可以存錢直接出發。",500,523,17,GOLD,True)
         self.button((45,553,265,56),f"刷新   {REFRESH} 金幣",("refresh",None),MUTED)
         self.button((325,553,280,56),"改裝台 / 加急",("bench",None),GOLD)
         self.button((620,553,335,56),f"進入第 {self.g.level_index+1} 關",("next",None))
 
     def draw(self):
+        self.audio.recover()
         self.targets = []
         self.mouse = pg.mouse.get_pos()
         mode = "shop" if self.shop.is_open else "boss" if self.g.rule else "field"
@@ -289,11 +447,16 @@ class Workshop:
         pg.draw.rect(self.screen, INK, (313,48,374,31),border_radius=6)
         self.label(self.audio.status(),500,63,16,TEXT,True)
         self.label("廢土零件行",44,46,31)
+        if self.panel:
+            self.overlay()
+            return
         if self.guide:
             self.show_guide()
             return
         if not self.burst:
-            self.button((810,21,170,44),"組合手冊  H",("guide",None),GOLD)
+            self.button((764,20,104,44),"手冊 H",("guide",None),GOLD)
+            self.button((876,20,104,44),"設定",("settings",None),MINT)
+            self.button((220,20,104,44),"玩法",("help",None),MUTED)
 
         pg.draw.line(self.screen,PANEL,(44,84),(956,84),2)
         if self.book.warning:
@@ -301,6 +464,8 @@ class Workshop:
         if self.page != 'game':
             self.menu()
             return
+        if self.demo:
+            self.label("試玩中 · 不存檔",505,26,17,GOLD,True)
         if not self.started:
             self.label("01    選擇工坊路線",45,121,21,GOLD)
             for i,(title,desc,recipe) in enumerate(CORES):
@@ -318,7 +483,10 @@ class Workshop:
         if self.shop.is_open:
             self.draw_shop()
             return
-        ms = pg.time.get_ticks()-self.when
+        if g.event:
+            self.event_screen()
+            return
+        ms = (pg.time.get_ticks()-self.when)*(2 if self.fast else 1)
         if self.burst:
             self.audio.tick(ms)
         if self.burst and ms >= self.burst.duration:
@@ -349,12 +517,16 @@ class Workshop:
             self.label(CORES[g.core][0]+" · "+info,43,286,15,MINT)
             job = "委託完成" if g.claimed else JOBS[g.job][0]+" +120"
             self.label(job,840,286,15,GOLD,True)
+            if g.skill:
+                self.button((42,228,145,42),"應急工具",("tools",None),MINT)
+            if g.perk:
+                self.label("支援  "+g.perk,884,248,17,GOLD,True)
         notice = self.message
         if g.phase == Phase.PLAYING and any(r.name == "串接匯流排" for r in g.equipment):
             if g.last_first and t == 1:
                 if not self.selected:
                     notice += f"    下手先點{get_card_name(g.last_first)}可加 95 分"
-        self.label(notice,500,264-int(12*t),23,GOLD,True)
+        self.label(notice,500,264-int(12*t),18,GOLD,True)
         if t == 1 and g.phase == Phase.CHOOSE_UPGRADE:
             self.label("訂單完成！選擇升級後進入商店",500,320,25,TEXT,True)
             for i,u in enumerate(g.upgrade_options):
@@ -387,6 +559,8 @@ class Workshop:
                 self.targets.append((r,("card",i)))
         if self.selected:
             p = g.preview([g.hand[i] for i in self.selected])
+            if p["extra"] and not p["blocked"]:
+                self.label(f"已含支援 / 工具 +{p['extra']}",438,568,16,MINT,True)
             if p["blocked"]:
                 self.label("上手已用過此組合，請改選",46,568,21,GOLD)
                 self.button((548,537,184,62),"換牌",("swap",None),MUTED)
@@ -404,20 +578,20 @@ class Workshop:
             self.draw()
             pg.display.flip()
             for event in pg.event.get():
-                if event.type == pg.KEYDOWN and (event.key == pg.K_h or (self.guide and event.key == pg.K_ESCAPE)):
-                    self.act(("guide",None))
-                    continue
-                if event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE and self.page != "home":
-                    self.act(("home",None))
-                    continue
-                if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
+                if event.type == pg.QUIT:
                     pg.quit()
                     return
                 if event.type == pg.KEYDOWN:
-                    self.audio.key(event.key)
-                if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
-                    self.audio.queue.clear()
-                    self.burst = None
+                    if event.key == pg.K_ESCAPE:
+                        self.escape()
+                    elif event.key == pg.K_h and not self.panel:
+                        self.act(("guide",None))
+                    elif event.key == pg.K_SPACE:
+                        self.audio.queue.clear()
+                        self.burst = None
+                    elif event.key in (pg.K_m,pg.K_UP,pg.K_DOWN,pg.K_LEFT,pg.K_RIGHT):
+                        self.audio.key(event.key)
+                        self.save_settings()
                 if event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
                     for rect,action in self.targets:
                         if rect.collidepoint(event.pos):

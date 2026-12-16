@@ -69,6 +69,10 @@ class Game:
         """每關重新發牌，保留整局總分與升級。"""
         self.last_first = None
         new_order(self)
+        self.skill = True
+        self.boost = False
+        self.event = choice(["廢棄發電站","流浪商隊","地下工坊"]) if self.level_index in (2,5,8) else ""
+        self.perk = ""
         self.deck = Deck()
         self.deck.draw_pile = [k for k,n in self.recipe.items() for _ in range(n)]
         shuffle(self.deck.draw_pile)
@@ -115,7 +119,44 @@ class Game:
         bonus = sum(item.bonus(cards, self) for item in self.equipment)
         result["relic_bonus"] = bonus
         result["total_score"] += bonus
-        return apply(self,cards,result)
+        result = apply(self,cards,result)
+        extra = 180 if self.boost else 0
+        if self.perk == "尾盤" and self.plays_left == 1:
+            extra += 340
+        if self.perk == "先鋒" and not self.used:
+            extra += 220
+        if self.perk == "精工" and len(cards) <= 2:
+            extra += 95
+        if self.perk == "重工" and len(cards) == 4:
+            extra += 65
+        if self.perk == "補給":
+            extra += self.swaps_left*35
+        if self.perk == "拆解":
+            extra += 110
+        result["extra"] = extra
+        result["total_score"] += extra
+        return result
+
+    def activate(self, mode, indices):
+        """每關共用一次，預先驗證後才消耗。"""
+        if not self.skill or self.phase != Phase.PLAYING:
+            raise ValueError("本關已使用工具")
+        if mode == "copy":
+            self._check_selection(indices)
+            if len(indices) < 2 or self.hand[indices[0]] == self.hand[indices[-1]]:
+                raise ValueError("請先選兩張不同種類的牌")
+            self.hand[indices[-1]] = self.hand[indices[0]]
+        elif mode == "boost":
+            self.boost = True
+        elif mode == "draw":
+            keep = set(indices)
+            rest = [i for i in range(len(self.hand)) if i not in keep]
+            for i in reversed(rest):
+                self.deck.discard_pile.append(self.hand.pop(i))
+            self.deck.refill(self.hand, self.hand_limit)
+        else:
+            raise ValueError("未知工具")
+        self.skill = False
 
     def play(self, indices: list) -> PlayResult:
         self._check_selection(indices)
@@ -123,6 +164,7 @@ class Game:
         result = self.preview(cards)
         if result["blocked"]:
             raise ValueError("不能連續使用相同組合，請重新選牌")
+        self.boost=False
         self.charge=0
         self.chain=result['chain']
         self.claimed |= result['hit']
