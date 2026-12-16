@@ -42,6 +42,7 @@ class Workshop:
         self.panel=None
         self.demo=False
         self.fast=False
+        self.lb_sort = 'score'   # 排行榜預設排序方式
         a=self.audio
         a.music,a.fx,a.mute,self.fast=self.book.data.get("settings",[6,9,False,False])
         a.volume()
@@ -185,19 +186,27 @@ class Workshop:
     def menu(self):
         d = self.book.data
         run = d['run']
+        if self.page == 'leaderboard':
+            self.draw_leaderboard()
+            return
         if self.page == 'records':
-            self.label("最近五局",75,153,26,GOLD)
+            self.label("最近紀錄",75,153,26,GOLD)
             self.label(f"已結算 {d['count']} 局    勝利 {d['wins']} 局",75,202,19)
-            for i,(date,result,n,points) in enumerate(d['history']):
-                self.label(f"{date}    {result}    {n}/9 關    {points} 分",75,258+i*48,18)
-            if not d['history']:
+            history = d.get('history', [])
+            for i, row in enumerate(history[:8]):
+                date, result, n, score = row[0], row[1], row[2], row[3]
+                sec = row[4] if len(row) > 4 else 0
+                dur = Journal.fmt_duration(sec) if sec else "--:--"
+                self.label(f"{date}    {result}    {n}/9 關    {score} 分    {dur}", 75, 258+i*40, 17)
+            if not history:
                 self.label("完成對局後，這裡會留下紀錄。",75,258,18,MUTED)
             self.label(f"成就   {len(d['medals'])} / {len(MEDALS)}",522,153,26,GOLD)
             for i,(title,desc) in enumerate(MEDALS):
                 self.label(title,522,211+i*48,19,MINT if i in d['medals'] else MUTED)
                 self.label(desc,650,211+i*48,17,TEXT)
                 self.label("達成" if i in d['medals'] else "未達成",875,211+i*48,16,MINT if i in d['medals'] else MUTED)
-            self.button((330,533,340,55),"回主選單",("home",None))
+            self.button((160,533,290,55),"排行榜",("leaderboard",None),MINT)
+            self.button((470,533,340,55),"回主選單",("home",None))
         elif self.page == 'confirm':
             self.label("選好開局工具後，將取代目前的續玩進度",500,220,30,TEXT,True)
             self.label("已解鎖成就與歷史紀錄會保留",500,277,20,MUTED,True)
@@ -213,11 +222,12 @@ class Workshop:
                 self.button((275,287,450,61),"第一次玩？先看遊戲說明",("help",None),MINT)
             self.button((275,366,450,61),"開始新局",("new",None))
             self.button((275,445,450,61),"遊玩紀錄與成就",("records",None),MUTED)
-            self.button((275,522,450,55),"免存檔試玩",("demo",None),MINT)
+            self.button((275,522,218,55),"排行榜",("leaderboard",None),GOLD)
+            self.button((503,522,222,55),"免存檔試玩",("demo",None),MINT)
             self.label("第一次玩？點左上方「玩法」。正式局選好工具後自動存檔。",500,602,16,MUTED,True)
 
     def act(self, action):
-        kind,_ = action
+        kind, value = action
         if kind in ("settings","help","shophelp","tools"):
             self.panel=kind
             self.tip=""
@@ -270,13 +280,16 @@ class Workshop:
                 self.guide = not self.guide
                 self.targets = []
             return
-        if kind in ('home','records'):
+        if kind in ('home','records','leaderboard'):
             self.audio.queue.clear()
             self.burst = None
             self.panel=None
             self.demo=False
             self.page = kind
             self.targets = []
+            return
+        if kind == 'lb_sort':
+            self.lb_sort = value   # 'score' 或 'time'
             return
         if kind == 'new' and self.book.data['run']:
             self.page = 'confirm'
@@ -288,6 +301,7 @@ class Workshop:
             if kind == 'resume':
                 self.g,self.shop,self.selected = restore(self.book.data['run'])
                 self.started = True
+                self.book.start_timer()   # 恢復存檔，局已在進行中
             return
         self.action(action)
         if self.started and not self.demo:
@@ -303,8 +317,10 @@ class Workshop:
         elif kind == "tool":
             g.equipment.append(self.options[value])
             self.started = True
+            self.book.start_timer()   # 玩家確認開始，才啟動計時
         elif kind == "restart":
             self.reset()
+            # 計時在玩家點工具後才啟動，這裡不啟動
         elif kind == "upgrade":
             self.shop.enter()
             g.choose_upgrade(value)
@@ -379,6 +395,63 @@ class Workshop:
             self.when = pg.time.get_ticks()
             self.lift = [0.0]*12
 
+    def draw_leaderboard(self):
+        """排行榜頁面：依分數或依時間排序，顯示所有歷史對局。"""
+        d = self.book.data
+        self.label("排行榜", 75, 153, 32, GOLD)
+
+        # 排序切換按鈕
+        self.button((420, 128, 180, 42), "依分數排序",  ("lb_sort", "score"),
+                    MINT if self.lb_sort == "score" else MUTED)
+        self.button((618, 128, 180, 42), "依時間排序", ("lb_sort", "time"),
+                    MINT if self.lb_sort == "time"  else MUTED)
+
+        history = d.get("history", [])
+        # 相容舊格式（舊 row 只有 4 欄，沒有秒數）
+        rows = []
+        for r in history:
+            if len(r) == 5:
+                rows.append(r)
+            else:
+                rows.append(r + [0])   # 補上 0 秒
+
+        if self.lb_sort == "score":
+            sorted_rows = sorted(rows, key=lambda r: -r[3])
+            sort_label = "（分數由高到低）"
+        else:
+            # 時間越短越好，0 秒視為未計時排在最後
+            sorted_rows = sorted(rows, key=lambda r: (r[4] == 0, r[4]))
+            sort_label = "（遊玩時間由短到長）"
+
+        self.label(sort_label, 820, 153, 17, MUTED)
+
+        # 表頭
+        hdr_y = 200
+        pg.draw.rect(self.screen, PANEL, (45, hdr_y - 14, 910, 32), border_radius=4)
+        for x, text in [(60, "名次"), (145, "日期"), (305, "結果"), (410, "完成關數"),
+                        (565, "總分"), (695, "遊玩時間")]:
+            self.label(text, x, hdr_y, 17, MUTED)
+
+        if not sorted_rows:
+            self.label("完成對局後，這裡會留下排行。", 400, 270, 18, MUTED)
+        else:
+            for rank, (date, result, n, score, sec) in enumerate(sorted_rows, 1):
+                y = 240 + (rank - 1) * 40
+                if y > 500:
+                    break
+                color = GOLD if rank == 1 else (MINT if rank == 2 else TEXT)
+                dur = Journal.fmt_duration(sec) if sec else "--:--"
+                self.label(f"#{rank}", 65, y, 18, color)
+                self.label(date, 145, y, 17, TEXT)
+                self.label(result, 305, y, 17, MINT if result == "勝利" else MUTED)
+                self.label(f"{n} / 9 關", 410, y, 17, TEXT)
+                self.label(str(score), 565, y, 18, color)
+                self.label(dur, 695, y, 17, TEXT)
+
+        self.label(f"共 {len(rows)} 局紀錄    勝利 {d.get('wins', 0)} 局    最高分 {d.get('best', 0)}",
+                   400, 548, 17, MUTED)
+        self.button((330, 572, 340, 50), "回主選單", ("home", None))
+
     def machine(self):
         g=self.g
         self.label("改裝台",45,127,28,GOLD)
@@ -441,8 +514,12 @@ class Workshop:
         self.audio.recover()
         self.targets = []
         self.mouse = pg.mouse.get_pos()
-        mode = "shop" if self.shop.is_open else "boss" if self.g.rule else "field"
-        self.screen.blit(scenery(mode),(0,0))
+        # 非遊戲頁面（主選單、紀錄、排行榜）一律用 field 背景，不碰 self.g 的狀態
+        if self.page != 'game':
+            self.screen.blit(scenery("field"), (0, 0))
+        else:
+            mode = "shop" if self.shop.is_open else "boss" if self.g.rule else "field"
+            self.screen.blit(scenery(mode), (0, 0))
         g = self.g
         pg.draw.rect(self.screen, INK, (313,48,374,31),border_radius=6)
         self.label(self.audio.status(),500,63,16,TEXT,True)
@@ -517,6 +594,10 @@ class Workshop:
             self.label(CORES[g.core][0]+" · "+info,43,286,15,MINT)
             job = "委託完成" if g.claimed else JOBS[g.job][0]+" +120"
             self.label(job,840,286,15,GOLD,True)
+            # 本局計時（右上角）
+            elapsed = self.book.elapsed_seconds()
+            if elapsed > 0 and not self.demo:
+                self.label(Journal.fmt_duration(elapsed), 940, 128, 20, MUTED, True)
             if g.skill:
                 self.button((42,228,145,42),"應急工具",("tools",None),MINT)
             if g.perk:
