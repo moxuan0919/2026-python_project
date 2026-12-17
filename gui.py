@@ -1,4 +1,5 @@
 """廢土零件行 C 版改裝版。執行 python3 gui.py。"""
+from mentor import Mentor
 from routes import CORES, JOBS
 from combos import COMBOS
 from journal import Journal, MEDALS, restore
@@ -28,7 +29,7 @@ class Workshop:
         pg.init()
         self.audio = Audio()
         self.screen = pg.display.set_mode((1000, 640), pg.RESIZABLE | pg.SCALED)
-        pg.display.set_caption("廢土零件行  /  WORKSHOP C11")
+        pg.display.set_caption("廢土零件行  /  WORKSHOP C12")
         self.canvas = self.screen
         self.fullscreen = False
         self.fonts = {}
@@ -58,6 +59,7 @@ class Workshop:
         self.canvas = self.screen
 
     def reset(self):
+        self.mentor=None
         self.burst = None
         self.g = Game()
         self.bench = False
@@ -126,20 +128,6 @@ class Workshop:
             self.button((660,337,250,54),"動畫：快速" if self.fast else "動畫：一般",("speed",None),MUTED)
             self.label("設定自動保留。左右調音樂，上下調音效，M 靜音。" if a.ready else "無聲模式，請確認 audio_c7 資料夾和音訊裝置。",500,440,18,TEXT,True)
             self.label("正式進度與試玩分開。Esc 只會返回，關閉視窗才離開。",500,491,18,MUTED,True)
-        elif self.panel=="help":
-            self.label("第一次開店",74,130,30,GOLD)
-            rows=[
-                ("01  選路線","選好路線再點工具。第一次推薦量產線，保留同種牌。"),
-                ("02  接訂單","預設每關有 4 次出牌、3 次換牌。在次數用完前達標，連過 9 關獲勝。"),
-                ("03  湊組合","點 1～4 張牌看預估分數，再點取消。四種各一張可額外加 200 分。"),
-                ("04  做取捨","換牌會補滿手牌。每關可用一次應急工具，三選一，用完下關恢復。"),
-                ("05  拿獎金","委託選做，達成加 120 分。過關後，剩餘出牌和換牌次數可換金幣。"),
-                ("06  逛商店","先升級，再買裝備或改牌。金幣能留到下關，也可以直接出發。"),
-                ("07  挑戰首領","第 3、6、9 關會遇到特殊事件，先挑一項支援，再看畫面上方的限制。")]
-            for i,(title,body) in enumerate(rows):
-                self.label(title,74,189+i*50,19,MINT)
-                self.label(body,236,189+i*50,17)
-            self.label("按 H 查組合，空白鍵略過動畫。正式局選好工具後自動存檔。",500,522,17,MUTED,True)
         elif self.panel=="shophelp":
             self.label("金幣要花在哪裡？",75,144,30,GOLD)
             for i,(title,body) in enumerate([
@@ -175,6 +163,9 @@ class Workshop:
 
     def escape(self):
         self.targets=[]
+        if self.mentor and not self.panel and not self.guide:
+            self.act(("lesson_exit",None))
+            return
         if self.panel:
             self.panel=None
         elif self.guide:
@@ -226,7 +217,7 @@ class Workshop:
             title_bg.fill((10, 25, 36, 180))
             self.canvas.blit(title_bg, (0, 86))
             self.label("廢土零件行", 500, 136, 52, TEXT, True)
-            self.label("WASTELAND  WORKSHOP  C11", 500, 180, 15, MUTED, True)
+            self.label("WASTELAND  WORKSHOP  C12", 500, 180, 15, MUTED, True)
 
             # ── 主要按鈕 ────────────────────────────────────────
             if run:
@@ -236,8 +227,8 @@ class Workshop:
                             ("resume", None), MINT)
             else:
                 self.button((200, 220, 600, 62),
-                            "第一次玩？先看遊戲說明",
-                            ("help", None), MINT)
+                            "跟維修技師阿焊實習第一關",
+                            ("lesson", None), MINT)
 
             self.button((200, 298, 600, 62), "開始新局", ("new", None), GOLD)
 
@@ -245,7 +236,10 @@ class Workshop:
             self.button((200, 376, 290, 52), "遊玩紀錄與成就", ("records", None), MUTED)
             self.button((510, 376, 290, 52), "排行榜", ("leaderboard", None), MUTED)
             self.button((200, 442, 290, 52), "免存檔試玩", ("demo", None), MUTED)
-            self.button((510, 442, 290, 52), "遊戲說明", ("help", None), MUTED)
+            if run:
+                self.button((510, 442, 290, 52), "技師帶玩第一關", ("lesson", None), MINT)
+            else:
+                self.button((510, 442, 290, 52), "組合手冊 H", ("guide", None), MUTED)
 
             # ── 分隔線 + 離開 ───────────────────────────────────
             pg.draw.line(self.canvas, PANEL, (200, 510), (800, 510))
@@ -256,7 +250,17 @@ class Workshop:
 
     def act(self, action):
         kind, value = action
-        if kind in ("settings","help","shophelp","tools"):
+        if kind=="lesson" or (kind=="new" and not self.book.data["run"] and
+                              not self.book.data.get("mentor_done") and not self.book.data["count"]):
+            self.reset()
+            self.page="game"
+            self.started=self.demo=True
+            self.mentor=Mentor(self,kind=="new")
+            return
+        if self.mentor and kind in ("card","play","swap","lesson_exit","lesson_next","lesson_new","lesson_continue"):
+            self.mentor.accept(self,action)
+            return
+        if kind in ("settings","shophelp","tools"):
             self.panel=kind
             self.tip=""
             return
@@ -562,9 +566,7 @@ class Workshop:
             self.show_guide()
             return
         if not self.burst:
-            self.button((764,20,104,44),"手冊 H",("guide",None),GOLD)
             self.button((876,20,104,44),"設定",("settings",None),MINT)
-            self.button((220,20,104,44),"玩法",("help",None),MUTED)
 
         pg.draw.line(self.canvas,PANEL,(44,84),(956,84),2)
         if self.book.warning:
@@ -573,7 +575,8 @@ class Workshop:
             self.menu()
             return
         if self.demo:
-            self.label("試玩中 · 不存檔",505,26,17,GOLD,True)
+            pg.draw.rect(self.canvas, "#101a22",(372,8,266,36),border_radius=8)
+            self.label("技師實習  ·  不計排名" if self.mentor else "試玩中 · 不存檔",505,26,17,GOLD,True)
         if not self.started:
             self.label("01    選擇工坊路線",45,121,21,GOLD)
             for i,(title,desc,recipe) in enumerate(CORES):
@@ -620,7 +623,7 @@ class Workshop:
         if self.burst:
             self.burst.paint(self,ms)
             return
-        if g.phase == Phase.PLAYING:
+        if g.phase == Phase.PLAYING and not self.mentor:
             info = ["三同 ×1.6","少量 ×2.1",f"連段 {g.chain}/3",f"儲能 {g.charge}"][g.core]
             self.label(CORES[g.core][0]+" · "+info,43,286,15,MINT)
             job = "委託完成" if g.claimed else JOBS[g.job][0]+" +120"
@@ -639,6 +642,9 @@ class Workshop:
                 if not self.selected:
                     notice += f"    下手先點{get_card_name(g.last_first)}可加 95 分"
         self.label(notice,500,264-int(12*t),18,GOLD,True)
+        if self.mentor and self.mentor.step==4:
+            self.mentor.paint(self)
+            return
         if t == 1 and g.phase == Phase.CHOOSE_UPGRADE:
             self.label("訂單完成！選擇升級後進入商店",500,320,25,TEXT,True)
             for i,u in enumerate(g.upgrade_options):
@@ -683,6 +689,11 @@ class Workshop:
             self.button((753,537,201,62),"出牌",("play",None))
         elif t == 1:
             self.label("點選 1～4 張牌   /   委託每關限一次，過關另得 3 金幣（末關除外）",500,565,20,MUTED,True)
+
+        if self.mentor:
+            self.mentor.paint(self)
+        elif not self.selected:
+            self.label("H  組合手冊",500,607,16,GOLD,True)
 
     def run(self):
         clock = pg.time.Clock()
