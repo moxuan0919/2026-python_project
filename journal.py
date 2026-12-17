@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from datetime import datetime
+import time
 from dataclasses import asdict
 from game import Game, Phase, PlayerStats, ALL_UPGRADES
 from relics import RELICS
@@ -17,6 +18,8 @@ MEDALS = [
     ("抗干擾","完成第六關"),
     ("廢土之光","完成全部九關"),
 ]
+
+HISTORY_LIMIT = 20  # 最多保留幾局歷史
 
 
 def snapshot(g, shop, selected):
@@ -49,6 +52,7 @@ def restore(d):
 class Journal:
     def __init__(self):
         self.warning=''
+        self._start_time: float = 0.0   # 本局開始的 time.monotonic()
         self.data=dict(run=None,best=0,count=0,wins=0,history=[],medals=[])
         try:
             if SAVE.exists():
@@ -62,6 +66,22 @@ class Journal:
             self.warning="存檔讀取失敗，原檔已保留，本次暫停寫入"
             self.locked=True
 
+    def start_timer(self):
+        """開新局或恢復遊戲時呼叫，重設計時起點。"""
+        self._start_time = time.monotonic()
+
+    def elapsed_seconds(self) -> int:
+        """回傳目前局已玩秒數（整數）。"""
+        if self._start_time == 0.0:
+            return 0
+        return int(time.monotonic() - self._start_time)
+
+    @staticmethod
+    def fmt_duration(seconds: int) -> str:
+        """把秒數格式化為 mm:ss。"""
+        m, s = divmod(max(0, seconds), 60)
+        return f"{m:02d}:{s:02d}"
+
     def update(self,ui):
         g=ui.g
         d=self.data
@@ -72,12 +92,15 @@ class Journal:
             if passed and i not in d['medals']:
                 d['medals'].append(i)
         if done:
+            duration = self.elapsed_seconds()
+            self._start_time = 0.0
             d['run']=None
             d['best']=max(d['best'],g.total_score)
             d['count']+=1
             d['wins']+=int(g.phase==Phase.WON)
-            row=[datetime.now().strftime('%m/%d %H:%M'),g.summary()['result'],cleared,g.total_score]
-            d['history']=([row]+d['history'])[:5]
+            # row 格式: [日期, 結果, 關數, 總分, 秒數]
+            row=[datetime.now().strftime('%m/%d %H:%M'),g.summary()['result'],cleared,g.total_score,duration]
+            d['history']=([row]+d['history'])[:HISTORY_LIMIT]
         else:
             d['run']=snapshot(g,ui.shop,ui.selected)
         self.write()

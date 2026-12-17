@@ -27,8 +27,10 @@ class Workshop:
     def __init__(self):
         pg.init()
         self.audio = Audio()
-        self.screen = pg.display.set_mode((1000, 640))
+        self.screen = pg.display.set_mode((1000, 640), pg.RESIZABLE | pg.SCALED)
         pg.display.set_caption("廢土零件行  /  WORKSHOP C11")
+        self.canvas = self.screen
+        self.fullscreen = False
         self.fonts = {}
         self.path = pg.font.match_font("pingfangtc,pingfanghk,heititc,microsoftjhenghei,notosanscjktc,wenquanyizenhei")
         if not self.path:
@@ -42,12 +44,18 @@ class Workshop:
         self.panel=None
         self.demo=False
         self.fast=False
+        self.lb_sort = 'score'   # 排行榜預設排序方式
         a=self.audio
         a.music,a.fx,a.mute,self.fast=self.book.data.get("settings",[6,9,False,False])
         a.volume()
         self.page = "home"
         self.guide = False
         self.reset()
+
+    def toggle_fullscreen(self):
+        self.fullscreen = not self.fullscreen
+        pg.display.toggle_fullscreen()
+        self.canvas = self.screen
 
     def reset(self):
         self.burst = None
@@ -73,12 +81,12 @@ class Workshop:
             rect.center = (x, y)
         else:
             rect.midleft = (x, y)
-        self.screen.blit(image, rect)
+        self.canvas.blit(image, rect)
 
     def button(self, rect, title, action, color=GOLD):
         r = pg.Rect(rect)
-        pg.draw.rect(self.screen, "#060e12", r.move(0,4),0,8)
-        pg.draw.rect(self.screen, TEXT if r.collidepoint(self.mouse) else color, r, 0, 8)
+        pg.draw.rect(self.canvas, "#060e12", r.move(0,4),0,8)
+        pg.draw.rect(self.canvas, TEXT if r.collidepoint(self.mouse) else color, r, 0, 8)
         self.label(title, *r.center, 21, INK, True)
         self.targets.append((r, action))
 
@@ -88,7 +96,7 @@ class Workshop:
         for i,(name,need,bonus) in enumerate(COMBOS):
             y = 195+i*42
             if i % 2 == 0:
-                pg.draw.rect(self.screen,PANEL,(84,y-19,832,38),border_radius=5)
+                pg.draw.rect(self.canvas,PANEL,(84,y-19,832,38),border_radius=5)
             parts = "  +  ".join(get_card_name(k)+(f" ×{v}" if v>1 else "") for k,v in need.items())
             self.label(name,104,y,19,TEXT)
             self.label(parts,320,y,18,MUTED)
@@ -110,7 +118,7 @@ class Workshop:
                 self.label(title,84,y,22)
                 self.button((270,y-23,56,46),"−",("volume",(i,-1)),MUTED)
                 for k in range(10):
-                    self.screen.fill(MINT if k<v else PANEL,(350+34*k,y-11,28,22))
+                    self.canvas.fill(MINT if k<v else PANEL,(350+34*k,y-11,28,22))
                 self.button((707,y-23,56,46),"+",("volume",(i,1)),MINT)
                 self.label(f"{v*10}%",808,y,21,TEXT)
             self.button((80,337,250,54),"解除靜音" if a.mute else "全部靜音",("mute",None))
@@ -185,39 +193,69 @@ class Workshop:
     def menu(self):
         d = self.book.data
         run = d['run']
+        if self.page == 'leaderboard':
+            self.draw_leaderboard()
+            return
         if self.page == 'records':
-            self.label("最近五局",75,153,26,GOLD)
+            self.label("最近紀錄",75,153,26,GOLD)
             self.label(f"已結算 {d['count']} 局    勝利 {d['wins']} 局",75,202,19)
-            for i,(date,result,n,points) in enumerate(d['history']):
-                self.label(f"{date}    {result}    {n}/9 關    {points} 分",75,258+i*48,18)
-            if not d['history']:
+            history = d.get('history', [])
+            for i, row in enumerate(history[:8]):
+                date, result, n, score = row[0], row[1], row[2], row[3]
+                sec = row[4] if len(row) > 4 else 0
+                dur = Journal.fmt_duration(sec) if sec else "--:--"
+                self.label(f"{date}    {result}    {n}/9 關    {score} 分    {dur}", 75, 258+i*40, 17)
+            if not history:
                 self.label("完成對局後，這裡會留下紀錄。",75,258,18,MUTED)
             self.label(f"成就   {len(d['medals'])} / {len(MEDALS)}",522,153,26,GOLD)
             for i,(title,desc) in enumerate(MEDALS):
                 self.label(title,522,211+i*48,19,MINT if i in d['medals'] else MUTED)
                 self.label(desc,650,211+i*48,17,TEXT)
                 self.label("達成" if i in d['medals'] else "未達成",875,211+i*48,16,MINT if i in d['medals'] else MUTED)
-            self.button((330,533,340,55),"回主選單",("home",None))
+            self.button((160,533,290,55),"排行榜",("leaderboard",None),MINT)
+            self.button((470,533,340,55),"回主選單",("home",None))
         elif self.page == 'confirm':
             self.label("選好開局工具後，將取代目前的續玩進度",500,220,30,TEXT,True)
             self.label("已解鎖成就與歷史紀錄會保留",500,277,20,MUTED,True)
             self.button((170,365,300,60),"取消",("home",None),MINT)
             self.button((530,365,300,60),"開始新局",("fresh",None))
         else:
-            self.label("廢土零件行",500,172,49,TEXT,True)
-            self.label(f"最高分  {d['best']}     /     成就  {len(d['medals'])} of 6",500,238,20,GOLD,True)
+            # ── 標題區 ──────────────────────────────────────────
+            # 半透明底板讓標題更突出
+            title_bg = pg.Surface((1000, 110), pg.SRCALPHA)
+            title_bg.fill((10, 25, 36, 180))
+            self.canvas.blit(title_bg, (0, 86))
+            self.label("廢土零件行", 500, 136, 52, TEXT, True)
+            self.label("WASTELAND  WORKSHOP  C11", 500, 180, 15, MUTED, True)
+
+            # ── 主要按鈕 ────────────────────────────────────────
             if run:
                 stage = '商店' if run['market']['is_open'] else '選擇升級' if run['phase']=='upgrade' else '維修中'
-                self.button((275,287,450,61),f"繼續遊戲   ·   第 {run['state']['level_index']+1} 關   {stage}",("resume",None),MINT)
+                self.button((200, 220, 600, 62),
+                            f"▶  繼續遊戲   第 {run['state']['level_index']+1} 關  ·  {stage}",
+                            ("resume", None), MINT)
             else:
-                self.button((275,287,450,61),"第一次玩？先看遊戲說明",("help",None),MINT)
-            self.button((275,366,450,61),"開始新局",("new",None))
-            self.button((275,445,450,61),"遊玩紀錄與成就",("records",None),MUTED)
-            self.button((275,522,450,55),"免存檔試玩",("demo",None),MINT)
-            self.label("第一次玩？點左上方「玩法」。正式局選好工具後自動存檔。",500,602,16,MUTED,True)
+                self.button((200, 220, 600, 62),
+                            "第一次玩？先看遊戲說明",
+                            ("help", None), MINT)
+
+            self.button((200, 298, 600, 62), "開始新局", ("new", None), GOLD)
+
+            # ── 次要按鈕（兩欄） ────────────────────────────────
+            self.button((200, 376, 290, 52), "遊玩紀錄與成就", ("records", None), MUTED)
+            self.button((510, 376, 290, 52), "排行榜", ("leaderboard", None), MUTED)
+            self.button((200, 442, 290, 52), "免存檔試玩", ("demo", None), MUTED)
+            self.button((510, 442, 290, 52), "遊戲說明", ("help", None), MUTED)
+
+            # ── 分隔線 + 離開 ───────────────────────────────────
+            pg.draw.line(self.canvas, PANEL, (200, 510), (800, 510))
+            self.button((350, 520, 300, 44), "離開遊戲", ("quit", None), MUTED)
+
+            self.label("F11 全螢幕   ·   正式局選好工具後自動存檔",
+                       500, 625, 15, MUTED, True)
 
     def act(self, action):
-        kind,_ = action
+        kind, value = action
         if kind in ("settings","help","shophelp","tools"):
             self.panel=kind
             self.tip=""
@@ -270,13 +308,19 @@ class Workshop:
                 self.guide = not self.guide
                 self.targets = []
             return
-        if kind in ('home','records'):
+        if kind in ('home','records','leaderboard'):
             self.audio.queue.clear()
             self.burst = None
             self.panel=None
             self.demo=False
             self.page = kind
             self.targets = []
+            return
+        if kind == 'quit':
+            pg.quit()
+            raise SystemExit
+        if kind == 'lb_sort':
+            self.lb_sort = value   # 'score' 或 'time'
             return
         if kind == 'new' and self.book.data['run']:
             self.page = 'confirm'
@@ -288,6 +332,7 @@ class Workshop:
             if kind == 'resume':
                 self.g,self.shop,self.selected = restore(self.book.data['run'])
                 self.started = True
+                self.book.start_timer()   # 恢復存檔，局已在進行中
             return
         self.action(action)
         if self.started and not self.demo:
@@ -303,8 +348,10 @@ class Workshop:
         elif kind == "tool":
             g.equipment.append(self.options[value])
             self.started = True
+            self.book.start_timer()   # 玩家確認開始，才啟動計時
         elif kind == "restart":
             self.reset()
+            # 計時在玩家點工具後才啟動，這裡不啟動
         elif kind == "upgrade":
             self.shop.enter()
             g.choose_upgrade(value)
@@ -379,6 +426,63 @@ class Workshop:
             self.when = pg.time.get_ticks()
             self.lift = [0.0]*12
 
+    def draw_leaderboard(self):
+        """排行榜頁面：依分數或依時間排序，顯示所有歷史對局。"""
+        d = self.book.data
+        self.label("排行榜", 75, 153, 32, GOLD)
+
+        # 排序切換按鈕
+        self.button((420, 128, 180, 42), "依分數排序",  ("lb_sort", "score"),
+                    MINT if self.lb_sort == "score" else MUTED)
+        self.button((618, 128, 180, 42), "依時間排序", ("lb_sort", "time"),
+                    MINT if self.lb_sort == "time"  else MUTED)
+
+        history = d.get("history", [])
+        # 相容舊格式（舊 row 只有 4 欄，沒有秒數）
+        rows = []
+        for r in history:
+            if len(r) == 5:
+                rows.append(r)
+            else:
+                rows.append(r + [0])   # 補上 0 秒
+
+        if self.lb_sort == "score":
+            sorted_rows = sorted(rows, key=lambda r: -r[3])
+            sort_label = "（分數由高到低）"
+        else:
+            # 時間越短越好，0 秒視為未計時排在最後
+            sorted_rows = sorted(rows, key=lambda r: (r[4] == 0, r[4]))
+            sort_label = "（遊玩時間由短到長）"
+
+        self.label(sort_label, 820, 153, 17, MUTED)
+
+        # 表頭
+        hdr_y = 200
+        pg.draw.rect(self.canvas, PANEL, (45, hdr_y - 14, 910, 32), border_radius=4)
+        for x, text in [(60, "名次"), (145, "日期"), (305, "結果"), (410, "完成關數"),
+                        (565, "總分"), (695, "遊玩時間")]:
+            self.label(text, x, hdr_y, 17, MUTED)
+
+        if not sorted_rows:
+            self.label("完成對局後，這裡會留下排行。", 400, 270, 18, MUTED)
+        else:
+            for rank, (date, result, n, score, sec) in enumerate(sorted_rows, 1):
+                y = 240 + (rank - 1) * 40
+                if y > 500:
+                    break
+                color = GOLD if rank == 1 else (MINT if rank == 2 else TEXT)
+                dur = Journal.fmt_duration(sec) if sec else "--:--"
+                self.label(f"#{rank}", 65, y, 18, color)
+                self.label(date, 145, y, 17, TEXT)
+                self.label(result, 305, y, 17, MINT if result == "勝利" else MUTED)
+                self.label(f"{n} / 9 關", 410, y, 17, TEXT)
+                self.label(str(score), 565, y, 18, color)
+                self.label(dur, 695, y, 17, TEXT)
+
+        self.label(f"共 {len(rows)} 局紀錄    勝利 {d.get('wins', 0)} 局    最高分 {d.get('best', 0)}",
+                   400, 548, 17, MUTED)
+        self.button((330, 572, 340, 50), "回主選單", ("home", None))
+
     def machine(self):
         g=self.g
         self.label("改裝台",45,127,28,GOLD)
@@ -415,8 +519,8 @@ class Workshop:
         self.label(f"下關 {g.level_target} 分  {g.rule or g.level_name}",480,160,17,GOLD)
         for i,item in enumerate(shop.stock):
             x = 45+310*i
-            plate(self.screen,(x,192,290,172),COLORS[item.icon])
-            self.screen.blit(sprite(item.name,COLORS[item.icon],48),(x+22,200))
+            plate(self.canvas,(x,192,290,172),COLORS[item.icon])
+            self.canvas.blit(sprite(item.name,COLORS[item.icon],48),(x+22,200))
             self.label(item.name,x+161,223,23,TEXT,True)
             self.label(item.description,x+145,263,18,MUTED,True)
             price = PRICES[item.name]
@@ -441,10 +545,14 @@ class Workshop:
         self.audio.recover()
         self.targets = []
         self.mouse = pg.mouse.get_pos()
-        mode = "shop" if self.shop.is_open else "boss" if self.g.rule else "field"
-        self.screen.blit(scenery(mode),(0,0))
+        # 非遊戲頁面（主選單、紀錄、排行榜）一律用 field 背景，不碰 self.g 的狀態
+        if self.page != 'game':
+            self.canvas.blit(scenery("field"), (0, 0))
+        else:
+            mode = "shop" if self.shop.is_open else "boss" if self.g.rule else "field"
+            self.canvas.blit(scenery(mode), (0, 0))
         g = self.g
-        pg.draw.rect(self.screen, INK, (313,48,374,31),border_radius=6)
+        pg.draw.rect(self.canvas, INK, (313,48,374,31),border_radius=6)
         self.label(self.audio.status(),500,63,16,TEXT,True)
         self.label("廢土零件行",44,46,31)
         if self.panel:
@@ -458,7 +566,7 @@ class Workshop:
             self.button((876,20,104,44),"設定",("settings",None),MINT)
             self.button((220,20,104,44),"玩法",("help",None),MUTED)
 
-        pg.draw.line(self.screen,PANEL,(44,84),(956,84),2)
+        pg.draw.line(self.canvas,PANEL,(44,84),(956,84),2)
         if self.book.warning:
             self.label(self.book.warning,500,626,15,GOLD,True)
         if self.page != 'game':
@@ -475,8 +583,8 @@ class Workshop:
             self.label("02    點擊下方工具開始",45,264,18,GOLD)
             for i,(name,desc,card,_) in enumerate(self.options):
                 x = 45+i*310
-                plate(self.screen,(x,285,290,236),COLORS[card])
-                self.screen.blit(sprite(name,COLORS[card],72),(x+109,306))
+                plate(self.canvas,(x,285,290,236),COLORS[card])
+                self.canvas.blit(sprite(name,COLORS[card],72),(x+109,306))
                 self.label(desc,x+145,399,18,TEXT,True)
                 self.button((x+18,440,254,60),name,("tool",i),COLORS[card])
             return
@@ -498,13 +606,13 @@ class Workshop:
         if g.rule:
             self.label(g.rule,372,128,18,GOLD)
         self.label(f"{score} / {g.level_target}",740,128,30,MINT)
-        pg.draw.rect(self.screen,PANEL,(45,159,910,10))
-        pg.draw.rect(self.screen,MINT,(45,159,int(910*min(1,score/g.level_target)),10))
+        pg.draw.rect(self.canvas,PANEL,(45,159,910,10))
+        pg.draw.rect(self.canvas,MINT,(45,159,int(910*min(1,score/g.level_target)),10))
         self.label(f"金幣 {self.shop.coins}   裝備 {len(g.equipment)}/{LIMIT}",45,204,18,GOLD)
         for i,item in enumerate(g.equipment):
             box = pg.Rect(203+i*99,175,96,45)
             hover = box.collidepoint(self.mouse)
-            self.screen.blit(sprite(item.name,COLORS[item.icon],24),(box.x+36,175))
+            self.canvas.blit(sprite(item.name,COLORS[item.icon],24),(box.x+36,175))
             self.label(item.name,box.centerx,209,15,MINT if hover else TEXT,True)
             if hover and not self.burst:
                 self.label(item.description,500,292,17,MINT,True)
@@ -517,6 +625,10 @@ class Workshop:
             self.label(CORES[g.core][0]+" · "+info,43,286,15,MINT)
             job = "委託完成" if g.claimed else JOBS[g.job][0]+" +120"
             self.label(job,840,286,15,GOLD,True)
+            # 本局計時（右上角）
+            elapsed = self.book.elapsed_seconds()
+            if elapsed > 0 and not self.demo:
+                self.label(Journal.fmt_duration(elapsed), 940, 128, 20, MUTED, True)
             if g.skill:
                 self.button((42,228,145,42),"應急工具",("tools",None),MINT)
             if g.perk:
@@ -547,10 +659,10 @@ class Workshop:
             y = 353-round(self.lift[i])+int(30*(1-t)**3)
             r = pg.Rect(x,y,94,148)
             c = COLORS[card]
-            plate(self.screen,r,c,chosen)
-            self.screen.blit(sprite(card,c,60),(x+17,y+11))
+            plate(self.canvas,r,c,chosen)
+            self.canvas.blit(sprite(card,c,60),(x+17,y+11))
             if chosen:
-                pg.draw.circle(self.screen,c,(x+9,y+10),11)
+                pg.draw.circle(self.canvas,c,(x+9,y+10),11)
                 self.label(self.selected.index(i)+1,x+9,y+10,15,INK,True)
             self.label(get_card_name(card),x+47,y+89,21,TEXT,True)
             points = get_card_points(card,g.bonuses)
@@ -582,7 +694,9 @@ class Workshop:
                     pg.quit()
                     return
                 if event.type == pg.KEYDOWN:
-                    if event.key == pg.K_ESCAPE:
+                    if event.key == pg.K_F11:
+                        self.toggle_fullscreen()
+                    elif event.key == pg.K_ESCAPE:
                         self.escape()
                     elif event.key == pg.K_h and not self.panel:
                         self.act(("guide",None))

@@ -69,8 +69,4 @@ class Audio:
             self.play(self.queue.pop(0)[1])
 
     def status(self):
-        if not self.ready:
-            return "無聲模式"
-        if self.mute:
-            return "M  解除靜音"
-        return f"音樂 {10*self.music}%  ← →     音效 {10*self.fx}%  ↓ ↑     M 靜音"
+        return ""

@@ -38,7 +38,7 @@ class Burst:
         for i in ui.selected:
             x = 500-len(g.hand)*51+102*i+4
             y = 353-round(ui.lift[i])
-            self.frames.append((ui.screen.subsurface((x,y,94,148)).copy(), x+47, y+74))
+            self.frames.append((ui.canvas.subsurface((x,y,94,148)).copy(), x+47, y+74))
         self.cleared = False
         self.won = False
 
@@ -47,7 +47,7 @@ class Burst:
         return (1080 + 110*len(self.bonuses) + 660*self.cleared) if self.play else 425
 
     def paint(self, ui, ms):
-        screen = ui.screen
+        screen = ui.canvas
         n = len(self.frames)
         for i,(face,x,y) in enumerate(self.frames):
             u = unit((ms-i*26)/310)
